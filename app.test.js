@@ -73,7 +73,7 @@ test("dense outer-ring labels fit at maximum zoom even in a narrow viewport", ()
   assert.equal(labelsFit(outerArc, ringWidth, 280 / 1000 * MAX_ZOOM / 100), true);
 });
 
-test("renders blank unknown cells and exports dense labels even when hidden on screen", async () => {
+test("supports the root picker, chart interactions, and SVG export", async () => {
   class Element {
     constructor(tag = "div") {
       this.tag = tag;
@@ -99,7 +99,12 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
     get textContent() { return this._text + this.children.map(child => child.textContent).join(""); }
     get firstElementChild() { return this.children[0]; }
     get lastElementChild() { return this.children.at(-1); }
-    append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+    append(...children) {
+      for (const child of children) {
+        if (child.tag === "#fragment") this.append(...child.children);
+        else { child.parentElement = this; this.children.push(child); }
+      }
+    }
     replaceChildren(...children) { this.children = []; this._text = ""; this.append(...children); }
     addEventListener(name, listener) { (this.listeners[name] ||= []).push(listener); }
     emit(name, event = {}) {
@@ -132,6 +137,8 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
     }
     click() {}
     focus() { document.activeElement = this; }
+    select() {}
+    scrollIntoView() {}
     remove() {
       if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this);
       this.parentElement = null;
@@ -146,10 +153,13 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
     },
     createElement(tag) { return new Element(tag); },
     createElementNS(namespace, tag) { return new Element(tag); },
+    createDocumentFragment() { return new Element("#fragment"); },
     addEventListener() {},
     activeElement: null
   };
   document.getElementById("settings-panel").parentElement = new Element();
+  document.getElementById("root-picker").append(document.getElementById("root-search"), document.getElementById("root-toggle"), document.getElementById("root-popup"));
+  document.getElementById("root-popup").append(document.getElementById("root-options"), document.getElementById("root-empty"));
   let exported;
   const window = { innerWidth: 1200, innerHeight: 800, addEventListener() {} };
   vm.runInNewContext(fs.readFileSync(require.resolve("./app.js"), "utf8"), {
@@ -158,6 +168,63 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
     XMLSerializer: class { serializeToString(node) { exported = node; return ""; } },
     setTimeout() { return 1; }, clearTimeout() {}
   });
+
+  const search = elements.get("root-search");
+  const options = elements.get("root-options");
+  assert.equal(search.value, "Eleanor Bennett (b. 1988)");
+  search.value = "hAy";
+  await search.emit("input");
+  assert.equal(elements.get("root-popup").hidden, false);
+  assert.equal(options.children.length, 4);
+  await search.emit("keydown", { key: "ArrowDown" });
+  await search.emit("keydown", { key: "ArrowDown" });
+  assert.equal(search.getAttribute("aria-activedescendant"), "root-option-1");
+  assert.equal(options.children[1].getAttribute("aria-selected"), "true");
+  await search.emit("keydown", { key: "Enter" });
+  assert.equal(search.value, "Margaret Hayes (b. 1961)");
+  assert.equal(elements.get("root-popup").hidden, true);
+  assert.equal(elements.get("fan-chart").getAttribute("aria-label"), "Ancestor fan chart for Margaret Hayes");
+  await elements.get("root-back").emit("click");
+  assert.equal(search.value, "Eleanor Bennett (b. 1988)");
+
+  search.value = "no matching person";
+  await search.emit("input");
+  assert.equal(elements.get("root-empty").hidden, false);
+  await search.emit("keydown", { key: "Enter" });
+  assert.equal(search.value, "no matching person");
+  await search.emit("keydown", { key: "Escape" });
+  assert.equal(search.value, "Eleanor Bennett (b. 1988)");
+  assert.equal(search.getAttribute("aria-expanded"), "false");
+
+  await elements.get("root-toggle").emit("click");
+  assert.equal(options.children.length, 31);
+  const william = options.children.find(option => option.textContent === "William Bennett (b. 1931)");
+  await options.emit("click", { target: william });
+  assert.equal(search.value, "William Bennett (b. 1931)");
+  await elements.get("root-back").emit("click");
+  search.value = "partial";
+  await search.emit("input");
+  await elements.get("root-picker").emit("focusout");
+  assert.equal(search.value, "Eleanor Bennett (b. 1988)");
+  assert.equal(elements.get("root-popup").hidden, true);
+  await search.emit("keydown", { key: "ArrowUp" });
+  assert.equal(search.getAttribute("aria-activedescendant"), "root-option-30");
+  await search.emit("keydown", { key: "Escape" });
+
+  const duplicateBytes = new TextEncoder().encode([
+    "0 @A@ INDI", "1 NAME Jo /Smith/", "1 BIRT", "2 DATE 1900",
+    "0 @B@ INDI", "1 NAME Jo /Smith/", "1 BIRT", "2 DATE 1920"
+  ].join("\n"));
+  await elements.get("file-input").emit("change", { target: { files: [{ name: "duplicates.ged", arrayBuffer: async () => duplicateBytes.buffer }] } });
+  search.value = "sMiTh";
+  await search.emit("input");
+  assert.equal(options.children.length, 2);
+  await search.emit("keydown", { key: "ArrowDown" });
+  await search.emit("keydown", { key: "ArrowDown" });
+  await search.emit("keydown", { key: "Enter" });
+  assert.equal(search.value, "Jo Smith (b. 1920)");
+  await elements.get("root-back").emit("click");
+  assert.equal(search.value, "Jo Smith (b. 1900)");
 
   await elements.get("increase").emit("click");
   let chart = elements.get("fan-chart");
@@ -173,6 +240,8 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
   }
   const bytes = new TextEncoder().encode(lines.join("\n"));
   await elements.get("file-input").emit("change", { target: { files: [{ name: "test.ged", arrayBuffer: async () => bytes.buffer }] } });
+  assert.equal(search.value, "Ancestor0");
+  assert.equal(elements.get("root-popup").hidden, true);
   chart = elements.get("fan-chart");
   let marker = chart.querySelectorAll(".more-ancestors-control")[0];
   assert.equal(marker.getAttribute("role"), "button");
@@ -187,7 +256,7 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
   assert.equal(exportedMarker.children[0].getAttribute("pointer-events"), "none");
   await chart.emit("click", { target: marker.children[0], detail: 1 });
   assert.equal(elements.get("generation-count").textContent, "7");
-  assert.equal(elements.get("root-select").value, "@I0@");
+  assert.equal(search.value, "Ancestor0");
   marker = chart.querySelectorAll(".more-ancestors-control")[0];
   await chart.emit("keydown", { target: marker, key: " " });
   assert.equal(elements.get("generation-count").textContent, "8");
@@ -237,18 +306,18 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
   await chart.emit("focusout", { target: ancestor });
   assert.equal(chart.querySelectorAll(".person-highlight").length, 0);
   await chart.emit("click", { target: ancestor.children[0] });
-  assert.equal(elements.get("root-select").value, "@I14@");
+  assert.equal(search.value, "Ancestor14");
   elements.get("root-back").focus();
   await elements.get("root-back").emit("click");
-  assert.equal(elements.get("root-select").value, "@I0@");
+  assert.equal(search.value, "Ancestor0");
   assert.equal(document.activeElement, elements.get("root-forward"));
   await elements.get("root-forward").emit("click");
-  assert.equal(elements.get("root-select").value, "@I14@");
+  assert.equal(search.value, "Ancestor14");
   assert.equal(document.activeElement, elements.get("root-back"));
   await elements.get("root-back").emit("click");
   const keyboardAncestor = chart.querySelectorAll(".person-cell").find(cell => cell.getAttribute("aria-label")?.startsWith("Make Ancestor14"));
   await chart.emit("keydown", { target: keyboardAncestor, key: "Enter" });
-  assert.equal(elements.get("root-select").value, "@I14@");
+  assert.equal(search.value, "Ancestor14");
   assert.equal(document.activeElement, chart.lastElementChild);
 
   const fullTree = [];
@@ -263,6 +332,14 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
   await elements.get("file-input").emit("change", { target: { files: [{ name: "full.ged", arrayBuffer: async () => fullBytes.buffer }] } });
   assert.equal(elements.get("chart-count").textContent, "32767 people");
   assert.equal(chart.querySelectorAll(".person-cell").length, 32767);
+  await elements.get("root-toggle").emit("click");
+  assert.equal(options.children.length, 32767);
+  search.value = "person32766";
+  await search.emit("input");
+  assert.equal(options.children.length, 1);
+  await search.emit("keydown", { key: "Enter" });
+  assert.equal(search.value, "Person32766");
+  assert.equal(elements.get("chart-count").textContent, "1 person");
 });
 
 test("detects known parents beyond the outer ring, but not missing references", () => {

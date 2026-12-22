@@ -250,7 +250,7 @@ if (typeof module !== "undefined" && module.exports) {
 
 if (typeof document !== "undefined") {
   const svgNS = "http://www.w3.org/2000/svg";
-  const elements = Object.fromEntries(["file-input", "drop-zone", "file-name", "file-detail", "error-message", "root-select", "root-history", "root-back", "root-forward", "generation-label", "generation-count", "decrease", "increase", "fan-chart", "chart-container", "chart-count", "zoom-in", "zoom-out", "zoom-reset", "settings-panel", "settings-intro", "settings-content", "settings-toggle", "export-button", "person-card", "person-card-name", "person-card-relationship", "person-card-details"].map(id => [id, document.getElementById(id)]));
+  const elements = Object.fromEntries(["file-input", "drop-zone", "file-name", "file-detail", "error-message", "root-picker", "root-search", "root-toggle", "root-popup", "root-options", "root-empty", "root-history", "root-back", "root-forward", "generation-label", "generation-count", "decrease", "increase", "fan-chart", "chart-container", "chart-count", "zoom-in", "zoom-out", "zoom-reset", "settings-panel", "settings-intro", "settings-content", "settings-toggle", "export-button", "person-card", "person-card-name", "person-card-relationship", "person-card-details"].map(id => [id, document.getElementById(id)]));
   let tree = parseGedcom(sampleGedcom());
   let rootHistory = new RootHistory("@I0@");
   let generations = 5;
@@ -263,6 +263,10 @@ if (typeof document !== "undefined") {
   let highlight = null;
   const personCells = new WeakMap();
   let labelLayers = [];
+  let rootChoices = [];
+  let rootMatches = [];
+  let activeRootIndex = -1;
+  let selectedRootIndex = -1;
 
   function updateHistoryButtons() {
     elements["root-back"].disabled = !rootHistory.canGoBack;
@@ -274,7 +278,7 @@ if (typeof document !== "undefined") {
 
   function selectRoot(id, recordHistory = true, focusRoot = false) {
     if (recordHistory) rootHistory.visit(id);
-    elements["root-select"].value = id;
+    closeRootOptions();
     updateHistoryButtons();
     renderChart();
     if (focusRoot) elements["fan-chart"].lastElementChild.focus();
@@ -404,17 +408,77 @@ if (typeof document !== "undefined") {
     return `M ${a[0]} ${a[1]} A ${outer} ${outer} 0 0 1 ${b[0]} ${b[1]} L ${c[0]} ${c[1]} A ${inner} ${inner} 0 0 0 ${d[0]} ${d[1]} Z`;
   }
 
-  function populateRoots(selectedId) {
-    const select = elements["root-select"];
-    select.replaceChildren();
-    const sorted = [...tree.people.values()].sort((a, b) => displayName(a).localeCompare(displayName(b)));
-    for (const person of sorted) {
-      const option = document.createElement("option");
-      option.value = person.id;
-      option.textContent = `${displayName(person)}${year(person.birth) ? ` (b. ${year(person.birth)})` : ""}`;
-      select.append(option);
+  function rootLabel(person) {
+    const birthYear = year(person.birth);
+    return `${displayName(person)}${birthYear ? ` (b. ${birthYear})` : ""}`;
+  }
+
+  function closeRootOptions() {
+    elements["root-popup"].hidden = true;
+    elements["root-search"].setAttribute("aria-expanded", "false");
+    elements["root-toggle"].setAttribute("aria-expanded", "false");
+    elements["root-search"].removeAttribute("aria-activedescendant");
+    elements["root-search"].value = rootLabel(tree.people.get(rootHistory.current));
+    elements["root-options"].replaceChildren();
+    elements["root-empty"].hidden = true;
+    rootMatches = [];
+    activeRootIndex = -1;
+    selectedRootIndex = -1;
+  }
+
+  function populateRoots() {
+    rootChoices = [...tree.people.values()].map(person => {
+      const name = displayName(person);
+      const label = rootLabel(person);
+      return { id: person.id, name, label, search: label.toLocaleLowerCase() };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    closeRootOptions();
+  }
+
+  function showRootOptions(query) {
+    const search = query.trim().toLocaleLowerCase();
+    rootMatches = rootChoices.filter(choice => choice.search.includes(search));
+    activeRootIndex = -1;
+    selectedRootIndex = rootMatches.findIndex(choice => choice.id === rootHistory.current);
+    const fragment = document.createDocumentFragment();
+    rootMatches.forEach((choice, index) => {
+      const option = document.createElement("div");
+      option.setAttribute("class", "root-option");
+      option.setAttribute("id", `root-option-${index}`);
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(index === selectedRootIndex));
+      option.setAttribute("data-index", index);
+      option.textContent = choice.label;
+      fragment.append(option);
+    });
+    elements["root-options"].replaceChildren(fragment);
+    elements["root-empty"].hidden = rootMatches.length > 0;
+    elements["root-popup"].hidden = false;
+    elements["root-popup"].scrollTop = 0;
+    elements["root-search"].setAttribute("aria-expanded", "true");
+    elements["root-toggle"].setAttribute("aria-expanded", "true");
+    elements["root-search"].removeAttribute("aria-activedescendant");
+  }
+
+  function moveRootOption(index) {
+    if (!rootMatches.length) return;
+    const options = elements["root-options"].children;
+    const previousIndex = activeRootIndex >= 0 ? activeRootIndex : selectedRootIndex;
+    if (previousIndex >= 0) {
+      options[previousIndex].removeAttribute("data-active");
+      options[previousIndex].setAttribute("aria-selected", "false");
     }
-    select.value = selectedId;
+    activeRootIndex = Math.max(0, Math.min(rootMatches.length - 1, index));
+    const option = options[activeRootIndex];
+    option.setAttribute("data-active", "true");
+    option.setAttribute("aria-selected", "true");
+    elements["root-search"].setAttribute("aria-activedescendant", `root-option-${activeRootIndex}`);
+    option.scrollIntoView({ block: "nearest" });
+  }
+
+  function chooseRootOption(index) {
+    selectRoot(rootMatches[index].id);
+    elements["root-search"].select();
   }
 
   function renderChart() {
@@ -426,10 +490,10 @@ if (typeof document !== "undefined") {
     highlight = null;
     svg.replaceChildren();
     labelLayers = [];
-    svg.setAttribute("aria-label", `Ancestor fan chart for ${displayName(tree.people.get(elements["root-select"].value))}`);
+    svg.setAttribute("aria-label", `Ancestor fan chart for ${displayName(tree.people.get(rootHistory.current))}`);
     svg.append(svgElement("desc", { id: "svg-description" }, `${generations} generations of ancestors, starting with the selected person in the center. Dots beyond the outer ring indicate more ancestors.`));
     svg.append(svgElement("rect", { width: 1000, height: 620, fill: "#ffffff" }));
-    const rows = ancestorRows(tree, elements["root-select"].value, generations);
+    const rows = ancestorRows(tree, rootHistory.current, generations);
     const radius = 420, rootRadius = 62;
     const ringWidth = (radius - rootRadius) / (generations - 1);
     const colors = [["#d6e1ce", "#c5d5bd", "#b8cdb1", "#a9c2a4"], ["#eed8c3", "#e7c9b0", "#dfbba2", "#d9af96"]];
@@ -560,8 +624,8 @@ if (typeof document !== "undefined") {
       const parsed = parseGedcom(text);
       tree = parsed;
       const rootId = tree.people.keys().next().value;
-      populateRoots(rootId);
       rootHistory = new RootHistory(rootId);
+      populateRoots();
       updateHistoryButtons();
       elements["file-name"].textContent = file.name;
       elements["file-detail"].textContent = `${tree.people.size} ${tree.people.size === 1 ? "person" : "people"} in your tree`;
@@ -577,9 +641,49 @@ if (typeof document !== "undefined") {
   for (const eventName of ["dragenter", "dragover"]) elements["drop-zone"].addEventListener(eventName, event => { event.preventDefault(); elements["drop-zone"].classList.add("dragging"); });
   for (const eventName of ["dragleave", "drop"]) elements["drop-zone"].addEventListener(eventName, event => { event.preventDefault(); elements["drop-zone"].classList.remove("dragging"); });
   elements["drop-zone"].addEventListener("drop", event => loadFile(event.dataTransfer.files[0]));
-  elements["root-select"].addEventListener("change", event => selectRoot(event.target.value));
+  elements["root-search"].addEventListener("focus", event => event.target.select());
+  elements["root-search"].addEventListener("input", event => showRootOptions(event.target.value));
+  elements["root-search"].addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (elements["root-popup"].hidden) showRootOptions("");
+      const next = activeRootIndex < 0 ? (event.key === "ArrowDown" ? 0 : rootMatches.length - 1) : activeRootIndex + (event.key === "ArrowDown" ? 1 : -1);
+      moveRootOption(next);
+    } else if (event.key === "Enter" && !elements["root-popup"].hidden && rootMatches.length) {
+      event.preventDefault();
+      chooseRootOption(activeRootIndex < 0 ? 0 : activeRootIndex);
+    } else if (event.key === "Escape" && !elements["root-popup"].hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRootOptions();
+    }
+  });
+  elements["root-toggle"].addEventListener("mousedown", event => event.preventDefault());
+  elements["root-toggle"].addEventListener("click", () => {
+    if (elements["root-popup"].hidden) {
+      elements["root-search"].focus();
+      showRootOptions("");
+    } else {
+      closeRootOptions();
+      elements["root-search"].focus();
+      elements["root-search"].select();
+    }
+  });
+  elements["root-options"].addEventListener("mousedown", event => event.preventDefault());
+  elements["root-options"].addEventListener("click", event => {
+    const option = event.target instanceof Element ? event.target.closest(".root-option") : null;
+    if (option) chooseRootOption(Number(option.getAttribute("data-index")));
+  });
+  elements["root-picker"].addEventListener("focusout", event => {
+    if (!elements["root-picker"].contains(event.relatedTarget)) closeRootOptions();
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!elements["root-picker"].contains(event.target) && !elements["root-popup"].hidden) closeRootOptions();
+  });
   elements["settings-toggle"].addEventListener("click", () => {
     const collapsed = !elements["settings-content"].hidden;
+    if (collapsed) closeRootOptions();
     elements["settings-content"].hidden = collapsed;
     elements["settings-intro"].hidden = collapsed;
     elements["settings-toggle"].setAttribute("aria-expanded", String(!collapsed));
@@ -805,12 +909,12 @@ if (typeof document !== "undefined") {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${displayName(tree.people.get(elements["root-select"].value)).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "family"}-fan-chart.svg`;
+    link.download = `${displayName(tree.people.get(rootHistory.current)).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "family"}-fan-chart.svg`;
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  populateRoots("@I0@");
+  populateRoots();
   renderChart();
 }

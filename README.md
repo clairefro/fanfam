@@ -3,7 +3,7 @@
 
 Create an ancestry fan chart from a GEDCOM file, entirely offline. Open `index.html` to get started; the initial tree is sample data.
 
-- Choose a root person and up to 15 generations. Select the three dots to show another generation when more ancestors are known.
+- Search or browse for a root person and choose up to 15 generations. Select the three dots to show another generation when more ancestors are known.
 - Use the icon on the settings pane to collapse or expand it.
 - Hover for details; select a person to change the root. Use the arrows to navigate selection history.
 - Pinch or use the controls to zoom, then drag or scroll to pan. Names in dense rings appear as you zoom in. Export the full chart as SVG.

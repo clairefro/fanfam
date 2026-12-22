@@ -42,8 +42,16 @@
 
         <section class="setting-section">
           <div class="setting-title"><span class="step-number">02</span><div><h3>Starting person</h3><p>Who should be at the center?</p></div></div>
-          <label class="field-label" for="root-select">ROOT PERSON</label>
-          <div class="select-wrap"><select id="root-select"></select><span aria-hidden="true">⌄</span></div>
+          <label class="field-label" for="root-search">ROOT PERSON</label>
+          <div class="root-picker" id="root-picker">
+            <input id="root-search" type="text" role="combobox" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="root-options" aria-describedby="root-search-help">
+            <button type="button" id="root-toggle" tabindex="-1" aria-label="Show all people" aria-expanded="false" aria-controls="root-options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            <div class="root-popup" id="root-popup" hidden>
+              <div id="root-options" role="listbox" aria-label="Matching people"></div>
+              <div class="root-empty" id="root-empty" role="status" hidden>No people found.</div>
+            </div>
+          </div>
+          <span class="sr-only" id="root-search-help">Type to search, or use the arrow keys to browse. Press Enter to select.</span>
         </section>
 
         <section class="setting-section generations-section">
