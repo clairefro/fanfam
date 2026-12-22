@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parseGedcom, displayName, dateLabel, parentsOf, ancestorRows, countPeople, ancestorRelationship, personDetails, RootHistory, sampleGedcom } = require("./app.js");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { MAX_ZOOM, parseGedcom, displayName, dateLabel, parentsOf, ancestorRows, countPeople, labelsFit, ancestorRelationship, personDetails, RootHistory, sampleGedcom } = require("./app.js");
 
 test("parses people, dates, family links and missing ancestors", () => {
   const tree = parseGedcom("\uFEFF0 HEAD\r\n0 @I1@ INDI\r\n1 NAME Jo /Smith/\r\n1 BIRT\r\n2 DATE ABT 1901\r\n1 FAMC @F1@\r\n0 @I2@ INDI\r\n1 NAME Pat /Smith/\r\n0 @F1@ FAM\r\n1 HUSB @I2@\r\n1 CHIL @I1@\r\n0 TRLR");
@@ -39,6 +41,175 @@ test("builds all eight generations, including empty ancestor slots", () => {
   assert.equal(rows[7].length, 128);
   assert.equal(rows.flat().length, 255);
   assert.equal(rows.flat().filter(Boolean).length, 31);
+});
+
+test("builds fifteen generations for sparse and fully populated trees", () => {
+  const sparse = ancestorRows(parseGedcom(sampleGedcom()), "@I0@", 15);
+  assert.equal(sparse.length, 15);
+  assert.equal(sparse[14].length, 16384);
+  assert.equal(sparse.flat().length, 32767);
+  assert.equal(countPeople(sparse), 31);
+
+  const tree = { people: new Map(), families: new Map() };
+  for (let index = 0; index < 32767; index++) {
+    const id = String(index);
+    tree.people.set(id, { id, childFamilies: index < 16383 ? [id] : [] });
+    if (index < 16383) tree.families.set(id, { husband: String(index * 2 + 1), wife: String(index * 2 + 2) });
+  }
+  const rows = ancestorRows(tree, "0", 15);
+  assert.equal(countPeople(rows), 32767);
+  assert.equal(rows[13][0].id, "8191");
+  assert.equal(rows[13][8191].id, "16382");
+  assert.match(ancestorRelationship(13, 8191), /^Maternal 11th great-grandmother/);
+  assert.equal(rows[14][0].id, "16383");
+  assert.equal(rows[14][16383].id, "32766");
+  assert.match(ancestorRelationship(14, 16383), /^Maternal 12th great-grandmother/);
+});
+
+test("dense outer-ring labels fit at maximum zoom even in a narrow viewport", () => {
+  const ringWidth = (420 - 62) / 14;
+  const outerArc = (420 - ringWidth / 2) * Math.PI / 16384;
+  assert.equal(labelsFit(outerArc, ringWidth, 1), false);
+  assert.equal(labelsFit(outerArc, ringWidth, 280 / 1000 * MAX_ZOOM / 100), true);
+});
+
+test("renders blank unknown cells and exports dense labels even when hidden on screen", async () => {
+  class Element {
+    constructor(tag = "div") {
+      this.tag = tag;
+      this.children = [];
+      this.attributes = {};
+      this.listeners = {};
+      this.style = { setProperty(name, value) { this[name] = value; } };
+      this.classList = { add() {}, remove() {}, toggle() {} };
+      this.clientWidth = 800;
+      this.clientHeight = 600;
+      this.scrollLeft = 0;
+      this.scrollTop = 0;
+      this.offsetWidth = 320;
+      this.offsetHeight = 100;
+      this.hidden = false;
+      this.value = "";
+      this._text = "";
+    }
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+    removeAttribute(name) { delete this.attributes[name]; }
+    set textContent(value) { this._text = String(value); this.children = []; }
+    get textContent() { return this._text + this.children.map(child => child.textContent).join(""); }
+    get lastElementChild() { return this.children.at(-1); }
+    append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+    replaceChildren(...children) { this.children = []; this._text = ""; this.append(...children); }
+    addEventListener(name, listener) { (this.listeners[name] ||= []).push(listener); }
+    emit(name, event = {}) {
+      return Promise.all((this.listeners[name] || []).map(listener => listener({
+        target: this, relatedTarget: null, preventDefault() {}, stopPropagation() {}, ...event
+      })));
+    }
+    getBoundingClientRect() {
+      return { left: 0, top: 0, width: 800 * (parseFloat(this.style.width) || 100) / 100, height: 600 };
+    }
+    closest(selector) {
+      for (let node = this; node; node = node.parentElement) {
+        if (selector === ".person-cell" && (node.getAttribute("class") || "").split(" ").includes("person-cell")) return node;
+      }
+      return null;
+    }
+    contains(target) { return this === target || this.children.some(child => child.contains(target)); }
+    querySelectorAll(selector) {
+      return this.children.flatMap(child => [
+        ...((child.getAttribute("class") || "").split(" ").includes(selector.slice(1)) ? [child] : []),
+        ...child.querySelectorAll(selector)
+      ]);
+    }
+    cloneNode() {
+      const clone = new Element(this.tag);
+      clone.attributes = { ...this.attributes };
+      clone._text = this._text;
+      clone.append(...this.children.map(child => child.cloneNode(true)));
+      return clone;
+    }
+    click() {}
+    focus() { document.activeElement = this; }
+    remove() {}
+  }
+  const elements = new Map();
+  const document = {
+    body: new Element("body"),
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, new Element());
+      return elements.get(id);
+    },
+    createElement(tag) { return new Element(tag); },
+    createElementNS(namespace, tag) { return new Element(tag); },
+    addEventListener() {},
+    activeElement: null
+  };
+  document.getElementById("settings-panel").parentElement = new Element();
+  let exported;
+  const window = { innerWidth: 1200, innerHeight: 800, addEventListener() {} };
+  vm.runInNewContext(fs.readFileSync(require.resolve("./app.js"), "utf8"), {
+    document, window, Element, TextDecoder, Uint8Array, Blob,
+    URL: { createObjectURL() { return "blob:test"; }, revokeObjectURL() {} },
+    XMLSerializer: class { serializeToString(node) { exported = node; return ""; } },
+    setTimeout() { return 1; }, clearTimeout() {}
+  });
+
+  await elements.get("increase").emit("click");
+  let chart = elements.get("fan-chart");
+  assert.ok(chart.children.some(node => node.children.some(child => child.getAttribute("fill") === "#f1f1ec")));
+  assert.doesNotMatch(chart.textContent, /Unknown/);
+
+  const lines = [];
+  for (let index = 0; index <= 15; index++) {
+    lines.push(`0 @I${index}@ INDI`, `1 NAME Ancestor${index}`);
+    if (index < 15) lines.push(`1 FAMC @F${index}@`);
+    if (index < 15) lines.push(`0 @F${index}@ FAM`, `1 HUSB @I${index + 1}@`);
+  }
+  const bytes = new TextEncoder().encode(lines.join("\n"));
+  await elements.get("file-input").emit("change", { target: { files: [{ name: "test.ged", arrayBuffer: async () => bytes.buffer }] } });
+  for (let index = 6; index < 15; index++) await elements.get("increase").emit("click");
+  chart = elements.get("fan-chart");
+  assert.equal(elements.get("generation-count").textContent, "15");
+  assert.equal(elements.get("increase").disabled, true);
+  assert.doesNotMatch(chart.textContent, /Unknown/);
+  const outerLabels = chart.querySelectorAll(".ring-labels").at(-1);
+  assert.equal(outerLabels.getAttribute("display"), "none");
+  assert.match(outerLabels.textContent, /Ancestor14/);
+  assert.ok(chart.children.some(node => node.getAttribute("data-more-ancestors") !== null));
+
+  await elements.get("export-button").emit("click");
+  assert.equal(exported.querySelectorAll(".ring-labels").at(-1).getAttribute("display"), null);
+  assert.match(exported.textContent, /Ancestor14/);
+  for (let index = 0; index < 20; index++) await elements.get("zoom-in").emit("click");
+  assert.equal(elements.get("zoom-reset").textContent, `${MAX_ZOOM}%`);
+  assert.equal(outerLabels.getAttribute("display"), "inline");
+
+  const ancestor = chart.querySelectorAll(".person-cell").find(cell => cell.getAttribute("aria-label")?.startsWith("Make Ancestor14"));
+  await chart.emit("pointerover", { target: ancestor.children[0], pointerType: "mouse", clientX: 100, clientY: 100 });
+  assert.equal(elements.get("person-card-name").textContent, "Ancestor14");
+  assert.match(elements.get("person-card-relationship").textContent, /^Paternal 12th great-grandfather/);
+  await chart.emit("click", { target: ancestor.children[0] });
+  assert.equal(elements.get("root-select").value, "@I14@");
+  await elements.get("root-back").emit("click");
+  assert.equal(elements.get("root-select").value, "@I0@");
+  const keyboardAncestor = chart.querySelectorAll(".person-cell").find(cell => cell.getAttribute("aria-label")?.startsWith("Make Ancestor14"));
+  await chart.emit("keydown", { target: keyboardAncestor, key: "Enter" });
+  assert.equal(elements.get("root-select").value, "@I14@");
+  assert.equal(document.activeElement, chart.lastElementChild);
+
+  const fullTree = [];
+  for (let index = 0; index < 32767; index++) {
+    fullTree.push(`0 @P${index}@ INDI`, `1 NAME Person${index}`);
+    if (index < 16383) fullTree.push(`1 FAMC @F${index}@`);
+  }
+  for (let index = 0; index < 16383; index++) {
+    fullTree.push(`0 @F${index}@ FAM`, `1 HUSB @P${index * 2 + 1}@`, `1 WIFE @P${index * 2 + 2}@`);
+  }
+  const fullBytes = new TextEncoder().encode(fullTree.join("\n"));
+  await elements.get("file-input").emit("change", { target: { files: [{ name: "full.ged", arrayBuffer: async () => fullBytes.buffer }] } });
+  assert.equal(elements.get("chart-count").textContent, "32767 people");
+  assert.equal(chart.querySelectorAll(".person-cell").length, 32767);
 });
 
 test("detects known parents beyond the outer ring, but not missing references", () => {

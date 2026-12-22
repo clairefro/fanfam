@@ -1,5 +1,8 @@
 "use strict";
 
+const MAX_GENERATIONS = 15;
+const MAX_ZOOM = 102400;
+
 function parseGedcom(text) {
   const people = new Map();
   const families = new Map();
@@ -191,6 +194,10 @@ function countPeople(rows) {
   return new Set(rows.flat().filter(Boolean).map(person => person.id)).size;
 }
 
+function labelsFit(arcWidth, ringWidth, scale) {
+  return arcWidth * scale >= 12 && ringWidth * scale >= 22;
+}
+
 class RootHistory {
   constructor(id) {
     this.entries = [id];
@@ -238,7 +245,7 @@ function sampleGedcom() {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { parseGedcom, displayName, dateLabel, parentsOf, ancestorRows, countPeople, ancestorRelationship, personDetails, RootHistory, sampleGedcom };
+  module.exports = { MAX_ZOOM, parseGedcom, displayName, dateLabel, parentsOf, ancestorRows, countPeople, labelsFit, ancestorRelationship, personDetails, RootHistory, sampleGedcom };
 }
 
 if (typeof document !== "undefined") {
@@ -250,6 +257,8 @@ if (typeof document !== "undefined") {
   let zoom = 100;
   let activeCell = null;
   let cardHideTimer = null;
+  const personCells = new WeakMap();
+  let labelLayers = [];
 
   function updateHistoryButtons() {
     elements["root-back"].disabled = !rootHistory.canGoBack;
@@ -273,14 +282,15 @@ if (typeof document !== "undefined") {
     const y = anchorY ?? viewport.clientHeight / 2;
     const chartX = (viewport.scrollLeft + x) / zoom;
     const chartY = (viewport.scrollTop + y) / zoom;
-    zoom = Math.max(100, Math.min(400, value));
+    zoom = Math.max(100, Math.min(MAX_ZOOM, value));
     elements["fan-chart"].style.width = `${zoom}%`;
     viewport.scrollLeft = chartX * zoom - x;
     viewport.scrollTop = chartY * zoom - y;
     elements["zoom-reset"].textContent = `${Math.round(zoom)}%`;
     elements["zoom-out"].disabled = zoom === 100;
-    elements["zoom-in"].disabled = zoom === 400;
+    elements["zoom-in"].disabled = zoom === MAX_ZOOM;
     viewport.classList.toggle("can-pan", zoom > 100);
+    updateLabelVisibility();
     hidePersonCard();
   }
 
@@ -326,37 +336,25 @@ if (typeof document !== "undefined") {
   function makePersonCell(person, relationship, isRoot = false, moreAncestors = false) {
     const label = (isRoot ? `${displayName(person)}, starting person` : `Make ${displayName(person)} the starting person`) + (moreAncestors ? ", more ancestors available" : "");
     const cell = svgElement("g", { class: "person-cell", tabindex: "0", role: "button", "aria-label": label, "aria-describedby": "person-card" });
-    const showAtCell = () => {
-      const rect = cell.getBoundingClientRect();
-      showPersonCard(person, cell, relationship, rect.left + rect.width / 2, rect.top + rect.height / 2);
-    };
-    cell.addEventListener("pointerenter", event => {
-      if (event.pointerType !== "touch") showPersonCard(person, cell, relationship, event.clientX, event.clientY);
-    });
-    cell.addEventListener("pointermove", event => {
-      if (event.pointerType !== "touch" && activeCell === cell) showPersonCard(person, cell, relationship, event.clientX, event.clientY);
-    });
-    cell.addEventListener("pointerleave", () => {
-      if (document.activeElement !== cell && activeCell === cell) scheduleHidePersonCard();
-    });
-    cell.addEventListener("focus", showAtCell);
-    cell.addEventListener("blur", event => {
-      if (activeCell === cell && !elements["person-card"].contains(event.relatedTarget)) hidePersonCard();
-    });
-    cell.addEventListener("click", event => {
-      event.stopPropagation();
-      if (isRoot) showAtCell();
-      else selectRoot(person.id);
-    });
-    cell.addEventListener("keydown", event => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        if (isRoot) {
-          if (activeCell === cell) hidePersonCard(); else showAtCell();
-        } else selectRoot(person.id, true, true);
-      }
-    });
+    personCells.set(cell, { person, relationship, isRoot });
     return cell;
+  }
+
+  function personCell(target) {
+    return target instanceof Element ? target.closest(".person-cell") : null;
+  }
+
+  function showAtCell(cell) {
+    const { person, relationship } = personCells.get(cell);
+    const rect = cell.getBoundingClientRect();
+    showPersonCard(person, cell, relationship, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }
+
+  function updateLabelVisibility() {
+    const scale = elements["fan-chart"].getBoundingClientRect().width / 1000;
+    for (const layer of labelLayers) {
+      layer.element.setAttribute("display", generations <= 8 || labelsFit(layer.arcWidth, layer.ringWidth, scale) ? "inline" : "none");
+    }
   }
 
   function svgElement(tag, attributes = {}, text = "") {
@@ -392,6 +390,7 @@ if (typeof document !== "undefined") {
     const svg = elements["fan-chart"];
     hidePersonCard();
     svg.replaceChildren();
+    labelLayers = [];
     svg.setAttribute("aria-label", `Ancestor fan chart for ${displayName(tree.people.get(elements["root-select"].value))}`);
     svg.append(svgElement("desc", { id: "svg-description" }, `${generations} generations of ancestors, starting with the selected person in the center. Dots beyond the outer ring indicate more ancestors.`));
     svg.append(svgElement("rect", { width: 1000, height: 620, fill: "#ffffff" }));
@@ -401,55 +400,76 @@ if (typeof document !== "undefined") {
     const colors = [["#d6e1ce", "#c5d5bd", "#b8cdb1", "#a9c2a4"], ["#eed8c3", "#e7c9b0", "#dfbba2", "#d9af96"]];
     for (let generation = 1; generation < rows.length; generation++) {
       const row = rows[generation];
+      const inner = rootRadius + (generation - 1) * ringWidth;
+      const outer = inner + ringWidth;
+      const arcWidth = (inner + outer) / 2 * Math.PI / row.length;
+      const strokeWidth = Math.min(generation >= 6 ? 1.2 : 3, inner * Math.PI / row.length * 0.3);
+      const labels = svgElement("g", { "pointer-events": "none", "text-anchor": "middle", fill: "#35483a", "font-family": "Georgia, serif", class: "ring-labels" });
+      labelLayers.push({ element: labels, arcWidth, ringWidth });
+      const dots = [];
+      if (generation >= 8) {
+        svg.append(svgElement("path", { d: sector(inner, outer, Math.PI, 2 * Math.PI), fill: "#f1f1ec", stroke: "#fff", "stroke-width": strokeWidth }));
+        const dividers = [];
+        for (let index = 1; index < row.length; index++) {
+          const angle = Math.PI + Math.PI * index / row.length;
+          const [x1, y1] = point(inner, angle);
+          const [x2, y2] = point(outer, angle);
+          dividers.push(`M ${x1} ${y1} L ${x2} ${y2}`);
+        }
+        svg.append(svgElement("path", { d: dividers.join(" "), fill: "none", stroke: "#fff", "stroke-width": strokeWidth, "pointer-events": "none" }));
+      }
       row.forEach((person, index) => {
+        if (!person && generation >= 8) return;
         const start = Math.PI + Math.PI * index / row.length;
         const end = Math.PI + Math.PI * (index + 1) / row.length;
-        const inner = rootRadius + (generation - 1) * ringWidth;
-        const outer = inner + ringWidth;
         const branch = index < row.length / 2 ? 0 : 1;
-        const path = svgElement("path", { d: sector(inner, outer, start, end), fill: person ? colors[branch][(generation - 1) % 4] : "#f1f1ec", stroke: "#fff", "stroke-width": generation >= 6 ? 1.2 : 3 });
+        const path = svgElement("path", { d: sector(inner, outer, start, end), fill: person ? colors[branch][(generation - 1) % 4] : "#f1f1ec", stroke: "#fff", "stroke-width": strokeWidth });
         const moreAncestors = generation === rows.length - 1 && parentsOf(tree, person).some(Boolean);
         const cell = person ? makePersonCell(person, ancestorRelationship(generation, index), false, moreAncestors) : svgElement("g");
+        if (person) cell.style.setProperty("--cell-highlight-width", Math.min(4, arcWidth * 0.3));
         cell.append(path);
 
         const angle = (start + end) / 2;
-        const [x, y] = point((inner + outer) / 2, angle);
-        let rotation = angle * 180 / Math.PI;
-        if (rotation > 90 && rotation < 270) rotation += 180;
-        const group = svgElement("g", { transform: `translate(${x} ${y}) rotate(${rotation})`, "text-anchor": "middle", fill: person ? "#35483a" : "#b7bdb2", "font-family": "Georgia, serif" });
-        const name = person ? displayName(person) : "Unknown";
-        const maxLength = generation >= 4 ? 15 : 19;
-        const display = name.length > maxLength ? `${name.slice(0, maxLength - 1).trimEnd()}…` : name;
-        const arcWidth = (inner + outer) / 2 * Math.PI / row.length;
-        const fontSize = Math.min(generation >= 4 ? 11 : 13, Math.max(6, arcWidth - 3));
-        const showDate = person && dateLabel(person) && arcWidth >= 25;
-        const nameAttributes = { y: showDate ? -3 : fontSize * 0.35, "font-size": fontSize };
-        if (display.length * fontSize * 0.6 > ringWidth - 8) {
-          nameAttributes.textLength = ringWidth - 8;
-          nameAttributes.lengthAdjust = "spacingAndGlyphs";
-        }
-        group.append(svgElement("text", nameAttributes, display));
-        if (showDate) {
-          const dateAttributes = { y: 12, "font-size": 9, fill: "#6d7f6d", "font-family": "Arial, sans-serif" };
-          if (dateLabel(person).length * 9 * 0.6 > ringWidth - 8) {
-            dateAttributes.textLength = ringWidth - 8;
-            dateAttributes.lengthAdjust = "spacingAndGlyphs";
+        if (person) {
+          const [x, y] = point((inner + outer) / 2, angle);
+          let rotation = angle * 180 / Math.PI;
+          if (rotation > 90 && rotation < 270) rotation += 180;
+          const transform = `translate(${x} ${y}) rotate(${rotation})`;
+          const name = displayName(person);
+          const maxLength = generation >= 4 ? 15 : 19;
+          const display = name.length > maxLength ? `${name.slice(0, maxLength - 1).trimEnd()}…` : name;
+          const fontSize = generations <= 8 ? Math.min(generation >= 4 ? 11 : 13, Math.max(6, arcWidth - 3)) : Math.min(generation >= 4 ? 11 : 13, arcWidth * 0.65);
+          const date = dateLabel(person);
+          const showDate = date && arcWidth >= 25;
+          const nameAttributes = { transform, y: showDate ? -3 : fontSize * 0.35, "font-size": fontSize };
+          if (display.length * fontSize * 0.6 > ringWidth - 8) {
+            nameAttributes.textLength = ringWidth - 8;
+            nameAttributes.lengthAdjust = "spacingAndGlyphs";
           }
-          group.append(svgElement("text", dateAttributes, dateLabel(person)));
+          labels.append(svgElement("text", nameAttributes, display));
+          if (showDate) {
+            const dateAttributes = { transform, y: 12, "font-size": 9, fill: "#6d7f6d", "font-family": "Arial, sans-serif" };
+            if (date.length * 9 * 0.6 > ringWidth - 8) {
+              dateAttributes.textLength = ringWidth - 8;
+              dateAttributes.lengthAdjust = "spacingAndGlyphs";
+            }
+            labels.append(svgElement("text", dateAttributes, date));
+          }
         }
-        cell.append(group);
         svg.append(cell);
         if (moreAncestors) {
           const [dotX, dotY] = point(outer + 12, angle);
           const dotRadius = Math.min(2.4, (outer + 12) * Math.PI / row.length / 8);
-          const dots = svgElement("g", { "aria-hidden": "true", "pointer-events": "none", "data-more-ancestors": "" });
           for (const offset of [-1, 0, 1]) {
             const distance = offset * dotRadius * 2.7;
-            dots.append(svgElement("circle", { cx: dotX - Math.sin(angle) * distance, cy: dotY + Math.cos(angle) * distance, r: dotRadius, fill: "#82977e" }));
+            const x = dotX - Math.sin(angle) * distance;
+            const y = dotY + Math.cos(angle) * distance;
+            dots.push(`M ${x - dotRadius} ${y} a ${dotRadius} ${dotRadius} 0 1 0 ${2 * dotRadius} 0 a ${dotRadius} ${dotRadius} 0 1 0 ${-2 * dotRadius} 0`);
           }
-          svg.append(dots);
         }
       });
+      svg.append(labels);
+      if (dots.length) svg.append(svgElement("path", { d: dots.join(" "), fill: "#82977e", "aria-hidden": "true", "pointer-events": "none", "data-more-ancestors": "" }));
     }
     const root = rows[0][0];
     const rootCell = makePersonCell(root, ancestorRelationship(0, 0), true);
@@ -464,12 +484,13 @@ if (typeof document !== "undefined") {
     if (last) rootCell.append(svgElement("text", { x: 500, y: 528, "text-anchor": "middle", fill: "#fff", "font-family": "Georgia, serif", "font-size": 16 }, last));
     if (dateLabel(root)) rootCell.append(svgElement("text", { x: 500, y: last ? 545 : 539, "text-anchor": "middle", fill: "#c5d5c1", "font-family": "Arial, sans-serif", "font-size": 9 }, dateLabel(root)));
     svg.append(rootCell);
+    updateLabelVisibility();
     const count = countPeople(rows);
     elements["chart-count"].textContent = `${count} ${count === 1 ? "person" : "people"}`;
     elements["generation-label"].textContent = `${generations} generations`;
     elements["generation-count"].textContent = generations;
     elements.decrease.disabled = generations <= 2;
-    elements.increase.disabled = generations >= 8;
+    elements.increase.disabled = generations >= MAX_GENERATIONS;
   }
 
   async function loadFile(file) {
@@ -508,6 +529,7 @@ if (typeof document !== "undefined") {
     elements["settings-toggle"].setAttribute("aria-expanded", String(!collapsed));
     elements["settings-toggle"].setAttribute("aria-label", collapsed ? "Expand settings" : "Collapse settings");
     elements["settings-panel"].parentElement.classList.toggle("settings-collapsed", collapsed);
+    updateLabelVisibility();
     hidePersonCard();
   });
   elements["root-back"].addEventListener("click", () => {
@@ -520,6 +542,48 @@ if (typeof document !== "undefined") {
     selectRoot(rootHistory.forward(), false);
     if (focused && elements["root-forward"].hidden) elements["root-back"].focus();
   });
+  const chart = elements["fan-chart"];
+  chart.addEventListener("pointerover", event => {
+    const cell = personCell(event.target);
+    if (!cell || personCell(event.relatedTarget) === cell || event.pointerType === "touch") return;
+    const { person, relationship } = personCells.get(cell);
+    showPersonCard(person, cell, relationship, event.clientX, event.clientY);
+  });
+  chart.addEventListener("pointermove", event => {
+    const cell = personCell(event.target);
+    if (!cell || activeCell !== cell || event.pointerType === "touch") return;
+    const { person, relationship } = personCells.get(cell);
+    showPersonCard(person, cell, relationship, event.clientX, event.clientY);
+  });
+  chart.addEventListener("pointerout", event => {
+    const cell = personCell(event.target);
+    if (cell && personCell(event.relatedTarget) !== cell && document.activeElement !== cell && activeCell === cell) scheduleHidePersonCard();
+  });
+  chart.addEventListener("focusin", event => {
+    const cell = personCell(event.target);
+    if (cell) showAtCell(cell);
+  });
+  chart.addEventListener("focusout", event => {
+    const cell = personCell(event.target);
+    if (cell && activeCell === cell && !elements["person-card"].contains(event.relatedTarget)) hidePersonCard();
+  });
+  chart.addEventListener("click", event => {
+    const cell = personCell(event.target);
+    if (!cell) return;
+    event.stopPropagation();
+    const { person, isRoot } = personCells.get(cell);
+    if (isRoot) showAtCell(cell);
+    else selectRoot(person.id);
+  });
+  chart.addEventListener("keydown", event => {
+    const cell = personCell(event.target);
+    if (!cell || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    const { person, isRoot } = personCells.get(cell);
+    if (isRoot) {
+      if (activeCell === cell) hidePersonCard(); else showAtCell(cell);
+    } else selectRoot(person.id, true, true);
+  });
   document.addEventListener("click", hidePersonCard);
   elements["person-card"].addEventListener("click", event => event.stopPropagation());
   elements["person-card"].addEventListener("pointerenter", () => clearTimeout(cardHideTimer));
@@ -531,11 +595,11 @@ if (typeof document !== "undefined") {
   });
   document.addEventListener("keydown", event => { if (event.key === "Escape") hidePersonCard(); });
   window.addEventListener("scroll", event => { if (event.target !== elements["person-card"]) hidePersonCard(); }, true);
-  window.addEventListener("resize", hidePersonCard);
+  window.addEventListener("resize", () => { updateLabelVisibility(); hidePersonCard(); });
   elements.decrease.addEventListener("click", () => { if (generations > 2) { generations--; renderChart(); } });
-  elements.increase.addEventListener("click", () => { if (generations < 8) { generations++; renderChart(); } });
-  elements["zoom-in"].addEventListener("click", () => setZoom(zoom + 25));
-  elements["zoom-out"].addEventListener("click", () => setZoom(zoom - 25));
+  elements.increase.addEventListener("click", () => { if (generations < MAX_GENERATIONS) { generations++; renderChart(); } });
+  elements["zoom-in"].addEventListener("click", () => setZoom(zoom < 400 ? Math.min(400, zoom + 25) : zoom * 2));
+  elements["zoom-out"].addEventListener("click", () => setZoom(zoom > 400 ? Math.max(400, zoom / 2) : zoom - 25));
   elements["zoom-reset"].addEventListener("click", () => setZoom(100));
   const viewport = elements["chart-container"];
   let gestureZoom = null;
@@ -635,6 +699,7 @@ if (typeof document !== "undefined") {
     clone.removeAttribute("style");
     clone.setAttribute("width", "1000");
     clone.setAttribute("height", "620");
+    clone.querySelectorAll(".ring-labels").forEach(layer => layer.removeAttribute("display"));
     clone.querySelectorAll(".person-cell").forEach(cell => {
       cell.removeAttribute("tabindex");
       cell.removeAttribute("role");
