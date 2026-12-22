@@ -7,3 +7,4 @@
 .chart-count{font-family:var(--sans);font-size:11px;font-weight:500;letter-spacing:0;color:#92988e;white-space:nowrap;margin-left:8px}
 .person-card{width:320px;pointer-events:auto}.person-card dd{white-space:pre-line}.person-card:focus-visible{outline:2px solid #789574;outline-offset:3px}
 .person-card h3{margin:0 0 4px}.person-card-relationship{margin:0 0 13px;color:#8b9b89;font-size:12px;font-style:italic;line-height:1.4}
+.chart-viewport{position:relative;width:100%;margin:auto 0}.root-history{position:absolute;top:10px;left:10px;z-index:1;display:flex;gap:4px}.root-history[hidden],.root-history button[hidden]{display:none}.root-history button{width:30px;height:30px;border:1px solid #e9ece5;border-radius:4px;background:#fff;color:#526b57;font-size:16px;cursor:pointer}

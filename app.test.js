@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parseGedcom, displayName, dateLabel, ancestorRows, countPeople, ancestorRelationship, personDetails, sampleGedcom } = require("./app.js");
+const { parseGedcom, displayName, dateLabel, parentsOf, ancestorRows, countPeople, ancestorRelationship, personDetails, RootHistory, sampleGedcom } = require("./app.js");
 
 test("parses people, dates, family links and missing ancestors", () => {
   const tree = parseGedcom("\uFEFF0 HEAD\r\n0 @I1@ INDI\r\n1 NAME Jo /Smith/\r\n1 BIRT\r\n2 DATE ABT 1901\r\n1 FAMC @F1@\r\n0 @I2@ INDI\r\n1 NAME Pat /Smith/\r\n0 @F1@ FAM\r\n1 HUSB @I2@\r\n1 CHIL @I1@\r\n0 TRLR");
@@ -39,6 +39,15 @@ test("builds all eight generations, including empty ancestor slots", () => {
   assert.equal(rows[7].length, 128);
   assert.equal(rows.flat().length, 255);
   assert.equal(rows.flat().filter(Boolean).length, 31);
+});
+
+test("detects known parents beyond the outer ring, but not missing references", () => {
+  const tree = parseGedcom(sampleGedcom());
+  assert.equal(ancestorRows(tree, "@I0@", 4).at(-1).filter(person => parentsOf(tree, person).some(Boolean)).length, 8);
+  assert.equal(ancestorRows(tree, "@I0@", 5).at(-1).filter(person => parentsOf(tree, person).some(Boolean)).length, 0);
+  const incomplete = parseGedcom("0 @I@ INDI\n1 NAME Jo /Smith/\n1 FAMC @F@\n0 @F@ FAM\n1 HUSB @MISSING@");
+  assert.deepEqual(parentsOf(incomplete, incomplete.people.get("@I@")), [null, null]);
+  assert.deepEqual(parentsOf(incomplete, null), [null, null]);
 });
 
 test("counts distinct people in the displayed chart", () => {
@@ -90,4 +99,22 @@ test("describes each ancestor position relative to the selected root", () => {
   assert.equal(ancestorRelationship(3, 2), "Paternal great-grandfather · Father's mother's father");
   assert.equal(ancestorRelationship(4, 15), "Maternal 2nd great-grandmother · Mother's mother's mother's mother");
   assert.equal(ancestorRelationship(7, 0), "Paternal 5th great-grandfather · Father's father's father's father's father's father's father");
+});
+
+test("navigates root history and clears the forward path after a new selection", () => {
+  const history = new RootHistory("a");
+  assert.equal(history.canGoBack, false);
+  assert.equal(history.canGoForward, false);
+  history.visit("b");
+  history.visit("c");
+  history.visit("c");
+  assert.equal(history.back(), "b");
+  assert.equal(history.back(), "a");
+  assert.equal(history.back(), "a");
+  assert.equal(history.forward(), "b");
+  history.visit("d");
+  assert.equal(history.canGoForward, false);
+  assert.equal(history.back(), "b");
+  assert.equal(history.forward(), "d");
+  assert.equal(history.forward(), "d");
 });

@@ -170,14 +170,17 @@ function dateLabel(person) {
   return birth || death ? `${birth || "?"} – ${death || ""}` : "";
 }
 
+function parentsOf(tree, person) {
+  const family = person && person.childFamilies.map(id => tree.families.get(id)).find(Boolean);
+  return family ? [tree.people.get(family.husband) || null, tree.people.get(family.wife) || null] : [null, null];
+}
+
 function ancestorRows(tree, rootId, generations) {
   const rows = [[tree.people.get(rootId) || null]];
   for (let generation = 1; generation < generations; generation++) {
     const row = [];
     for (const person of rows[generation - 1]) {
-      const family = person && person.childFamilies.map(id => tree.families.get(id)).find(Boolean);
-      row.push(family ? tree.people.get(family.husband) || null : null);
-      row.push(family ? tree.people.get(family.wife) || null : null);
+      row.push(...parentsOf(tree, person));
     }
     rows.push(row);
   }
@@ -186,6 +189,34 @@ function ancestorRows(tree, rootId, generations) {
 
 function countPeople(rows) {
   return new Set(rows.flat().filter(Boolean).map(person => person.id)).size;
+}
+
+class RootHistory {
+  constructor(id) {
+    this.entries = [id];
+    this.index = 0;
+  }
+
+  get current() { return this.entries[this.index]; }
+  get canGoBack() { return this.index > 0; }
+  get canGoForward() { return this.index < this.entries.length - 1; }
+
+  visit(id) {
+    if (id === this.current) return;
+    this.entries.splice(this.index + 1);
+    this.entries.push(id);
+    this.index++;
+  }
+
+  back() {
+    if (this.canGoBack) this.index--;
+    return this.current;
+  }
+
+  forward() {
+    if (this.canGoForward) this.index++;
+    return this.current;
+  }
 }
 
 function sampleGedcom() {
@@ -207,17 +238,34 @@ function sampleGedcom() {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { parseGedcom, displayName, dateLabel, ancestorRows, countPeople, ancestorRelationship, personDetails, sampleGedcom };
+  module.exports = { parseGedcom, displayName, dateLabel, parentsOf, ancestorRows, countPeople, ancestorRelationship, personDetails, RootHistory, sampleGedcom };
 }
 
 if (typeof document !== "undefined") {
   const svgNS = "http://www.w3.org/2000/svg";
-  const elements = Object.fromEntries(["file-input", "drop-zone", "file-name", "file-detail", "error-message", "root-select", "generation-label", "generation-count", "decrease", "increase", "fan-chart", "chart-container", "chart-count", "zoom-in", "zoom-out", "zoom-reset", "export-button", "person-card", "person-card-name", "person-card-relationship", "person-card-details"].map(id => [id, document.getElementById(id)]));
+  const elements = Object.fromEntries(["file-input", "drop-zone", "file-name", "file-detail", "error-message", "root-select", "root-history", "root-back", "root-forward", "generation-label", "generation-count", "decrease", "increase", "fan-chart", "chart-container", "chart-count", "zoom-in", "zoom-out", "zoom-reset", "export-button", "person-card", "person-card-name", "person-card-relationship", "person-card-details"].map(id => [id, document.getElementById(id)]));
   let tree = parseGedcom(sampleGedcom());
+  let rootHistory = new RootHistory("@I0@");
   let generations = 5;
   let zoom = 100;
   let activeCell = null;
   let cardHideTimer = null;
+
+  function updateHistoryButtons() {
+    elements["root-back"].disabled = !rootHistory.canGoBack;
+    elements["root-forward"].disabled = !rootHistory.canGoForward;
+    elements["root-back"].hidden = !rootHistory.canGoBack;
+    elements["root-forward"].hidden = !rootHistory.canGoForward;
+    elements["root-history"].hidden = !rootHistory.canGoBack && !rootHistory.canGoForward;
+  }
+
+  function selectRoot(id, recordHistory = true, focusRoot = false) {
+    if (recordHistory) rootHistory.visit(id);
+    elements["root-select"].value = id;
+    updateHistoryButtons();
+    renderChart();
+    if (focusRoot) elements["fan-chart"].lastElementChild.focus();
+  }
 
   function setZoom(value, anchorX, anchorY) {
     const viewport = elements["chart-container"];
@@ -275,8 +323,8 @@ if (typeof document !== "undefined") {
     card.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
   }
 
-  function makePersonCell(person, relationship, isRoot = false) {
-    const label = isRoot ? `${displayName(person)}, starting person` : `Make ${displayName(person)} the starting person`;
+  function makePersonCell(person, relationship, isRoot = false, moreAncestors = false) {
+    const label = (isRoot ? `${displayName(person)}, starting person` : `Make ${displayName(person)} the starting person`) + (moreAncestors ? ", more ancestors available" : "");
     const cell = svgElement("g", { class: "person-cell", tabindex: "0", role: "button", "aria-label": label, "aria-describedby": "person-card" });
     const showAtCell = () => {
       const rect = cell.getBoundingClientRect();
@@ -298,21 +346,14 @@ if (typeof document !== "undefined") {
     cell.addEventListener("click", event => {
       event.stopPropagation();
       if (isRoot) showAtCell();
-      else {
-        elements["root-select"].value = person.id;
-        renderChart();
-      }
+      else selectRoot(person.id);
     });
     cell.addEventListener("keydown", event => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         if (isRoot) {
           if (activeCell === cell) hidePersonCard(); else showAtCell();
-        } else {
-          elements["root-select"].value = person.id;
-          renderChart();
-          elements["fan-chart"].lastElementChild.focus();
-        }
+        } else selectRoot(person.id, true, true);
       }
     });
     return cell;
@@ -351,8 +392,8 @@ if (typeof document !== "undefined") {
     const svg = elements["fan-chart"];
     hidePersonCard();
     svg.replaceChildren();
-    svg.append(svgElement("title", { id: "svg-title" }, `Ancestor fan chart for ${displayName(tree.people.get(elements["root-select"].value))}`));
-    svg.append(svgElement("desc", { id: "svg-description" }, `${generations} generations of ancestors, starting with the selected person in the center.`));
+    svg.setAttribute("aria-label", `Ancestor fan chart for ${displayName(tree.people.get(elements["root-select"].value))}`);
+    svg.append(svgElement("desc", { id: "svg-description" }, `${generations} generations of ancestors, starting with the selected person in the center. Dots beyond the outer ring indicate more ancestors.`));
     svg.append(svgElement("rect", { width: 1000, height: 620, fill: "#ffffff" }));
     const rows = ancestorRows(tree, elements["root-select"].value, generations);
     const radius = 420, rootRadius = 62;
@@ -367,8 +408,8 @@ if (typeof document !== "undefined") {
         const outer = inner + ringWidth;
         const branch = index < row.length / 2 ? 0 : 1;
         const path = svgElement("path", { d: sector(inner, outer, start, end), fill: person ? colors[branch][(generation - 1) % 4] : "#f1f1ec", stroke: "#fff", "stroke-width": generation >= 6 ? 1.2 : 3 });
-        const cell = person ? makePersonCell(person, ancestorRelationship(generation, index)) : svgElement("g");
-        if (!person) path.append(svgElement("title", {}, "Unknown ancestor"));
+        const moreAncestors = generation === rows.length - 1 && parentsOf(tree, person).some(Boolean);
+        const cell = person ? makePersonCell(person, ancestorRelationship(generation, index), false, moreAncestors) : svgElement("g");
         cell.append(path);
 
         const angle = (start + end) / 2;
@@ -398,21 +439,30 @@ if (typeof document !== "undefined") {
         }
         cell.append(group);
         svg.append(cell);
+        if (moreAncestors) {
+          const [dotX, dotY] = point(outer + 12, angle);
+          const dotRadius = Math.min(2.4, (outer + 12) * Math.PI / row.length / 8);
+          const dots = svgElement("g", { "aria-hidden": "true", "pointer-events": "none", "data-more-ancestors": "" });
+          for (const offset of [-1, 0, 1]) {
+            const distance = offset * dotRadius * 2.7;
+            dots.append(svgElement("circle", { cx: dotX - Math.sin(angle) * distance, cy: dotY + Math.cos(angle) * distance, r: dotRadius, fill: "#82977e" }));
+          }
+          svg.append(dots);
+        }
       });
     }
     const root = rows[0][0];
     const rootCell = makePersonCell(root, ancestorRelationship(0, 0), true);
     rootCell.append(svgElement("circle", { cx: 500, cy: 515, r: rootRadius, fill: "#345544", stroke: "#fff", "stroke-width": 4 }));
-    rootCell.append(svgElement("text", { x: 500, y: 496, "text-anchor": "middle", fill: "#b9cbb4", "font-family": "Arial, sans-serif", "font-size": 9, "letter-spacing": 1.5 }, "STARTING WITH"));
     const rootName = displayName(root);
     const words = rootName.split(" ");
     const rootFirst = words.length > 1 ? words.slice(0, -1).join(" ") : rootName;
     const rootLast = words.length > 1 ? words[words.length - 1] : "";
     const first = rootFirst.length > 16 ? `${rootFirst.slice(0, 15)}…` : rootFirst;
     const last = rootLast.length > 16 ? `${rootLast.slice(0, 15)}…` : rootLast;
-    rootCell.append(svgElement("text", { x: 500, y: 516, "text-anchor": "middle", fill: "#fff", "font-family": "Georgia, serif", "font-size": 16 }, first));
-    if (last) rootCell.append(svgElement("text", { x: 500, y: 535, "text-anchor": "middle", fill: "#fff", "font-family": "Georgia, serif", "font-size": 16 }, last));
-    if (dateLabel(root)) rootCell.append(svgElement("text", { x: 500, y: 552, "text-anchor": "middle", fill: "#c5d5c1", "font-family": "Arial, sans-serif", "font-size": 9 }, dateLabel(root)));
+    rootCell.append(svgElement("text", { x: 500, y: last ? 508 : 519, "text-anchor": "middle", fill: "#fff", "font-family": "Georgia, serif", "font-size": 16 }, first));
+    if (last) rootCell.append(svgElement("text", { x: 500, y: 528, "text-anchor": "middle", fill: "#fff", "font-family": "Georgia, serif", "font-size": 16 }, last));
+    if (dateLabel(root)) rootCell.append(svgElement("text", { x: 500, y: last ? 545 : 539, "text-anchor": "middle", fill: "#c5d5c1", "font-family": "Arial, sans-serif", "font-size": 9 }, dateLabel(root)));
     svg.append(rootCell);
     const count = countPeople(rows);
     elements["chart-count"].textContent = `${count} ${count === 1 ? "person" : "people"}`;
@@ -432,7 +482,10 @@ if (typeof document !== "undefined") {
       const text = new TextDecoder(encoding, { fatal: true }).decode(buffer);
       const parsed = parseGedcom(text);
       tree = parsed;
-      populateRoots(tree.people.keys().next().value);
+      const rootId = tree.people.keys().next().value;
+      populateRoots(rootId);
+      rootHistory = new RootHistory(rootId);
+      updateHistoryButtons();
       elements["file-name"].textContent = file.name;
       elements["file-detail"].textContent = `${tree.people.size} ${tree.people.size === 1 ? "person" : "people"} in your tree`;
       renderChart();
@@ -447,7 +500,17 @@ if (typeof document !== "undefined") {
   for (const eventName of ["dragenter", "dragover"]) elements["drop-zone"].addEventListener(eventName, event => { event.preventDefault(); elements["drop-zone"].classList.add("dragging"); });
   for (const eventName of ["dragleave", "drop"]) elements["drop-zone"].addEventListener(eventName, event => { event.preventDefault(); elements["drop-zone"].classList.remove("dragging"); });
   elements["drop-zone"].addEventListener("drop", event => loadFile(event.dataTransfer.files[0]));
-  elements["root-select"].addEventListener("change", renderChart);
+  elements["root-select"].addEventListener("change", event => selectRoot(event.target.value));
+  elements["root-back"].addEventListener("click", () => {
+    const focused = document.activeElement === elements["root-back"];
+    selectRoot(rootHistory.back(), false);
+    if (focused && elements["root-back"].hidden) elements["root-forward"].focus();
+  });
+  elements["root-forward"].addEventListener("click", () => {
+    const focused = document.activeElement === elements["root-forward"];
+    selectRoot(rootHistory.forward(), false);
+    if (focused && elements["root-forward"].hidden) elements["root-back"].focus();
+  });
   document.addEventListener("click", hidePersonCard);
   elements["person-card"].addEventListener("click", event => event.stopPropagation());
   elements["person-card"].addEventListener("pointerenter", () => clearTimeout(cardHideTimer));

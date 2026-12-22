@@ -60,7 +60,13 @@
           <button type="button" id="zoom-reset" aria-label="Reset chart zoom">100%</button>
           <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
         </div>
-        <div class="chart-container" id="chart-container" tabindex="0" aria-label="Scrollable family fan chart"><svg id="fan-chart" viewBox="0 0 1000 620" role="group" aria-labelledby="svg-title svg-description"><title id="svg-title">Family ancestry fan chart</title><desc id="svg-description">A fan chart of the selected person's ancestors.</desc></svg></div>
+        <div class="chart-viewport">
+          <div class="root-history" id="root-history" role="group" aria-label="Starting person history" hidden>
+            <button id="root-back" type="button" aria-label="Previous starting person" hidden disabled>←</button>
+            <button id="root-forward" type="button" aria-label="Next starting person" hidden disabled>→</button>
+          </div>
+          <div class="chart-container" id="chart-container" tabindex="0" aria-label="Scrollable family fan chart"><svg id="fan-chart" viewBox="0 0 1000 620" role="group" aria-label="Family ancestry fan chart" aria-describedby="svg-description"><desc id="svg-description">A fan chart of the selected person's ancestors.</desc></svg></div>
+        </div>
         <div class="person-card" id="person-card" role="region" aria-label="Person details" tabindex="0" hidden>
           <h3 id="person-card-name"></h3>
           <p class="person-card-relationship" id="person-card-relationship"></p>
