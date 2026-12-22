@@ -49,16 +49,18 @@
       </aside>
 
       <section class="chart-card" aria-labelledby="chart-title">
-        <div class="chart-toolbar">
-          <div><h2 id="chart-title">Ancestor chart <span class="chart-count" id="chart-count" aria-live="polite"></span></h2><p>Hover for details · Select to change root</p></div>
-          <button class="export-button" id="export-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 17v2a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2"/></svg> Export SVG</button>
-        </div>
-        <div class="chart-divider"></div>
-        <div class="chart-zoom" role="group" aria-label="Chart zoom">
-          <span class="pan-hint">Drag to pan</span>
-          <button type="button" id="zoom-out" aria-label="Zoom out" disabled>−</button>
-          <button type="button" id="zoom-reset" aria-label="Reset chart zoom">100%</button>
-          <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+        <div class="chart-header">
+          <div class="chart-toolbar">
+            <div><h2 id="chart-title">Ancestor chart <span class="chart-count" id="chart-count" aria-live="polite"></span></h2><p>Hover for details · Select to change root</p></div>
+            <button class="export-button" id="export-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 17v2a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2"/></svg> Export SVG</button>
+          </div>
+          <div class="chart-divider"></div>
+          <div class="chart-zoom" role="group" aria-label="Chart zoom">
+            <span class="pan-hint">Drag to pan</span>
+            <button type="button" id="zoom-out" aria-label="Zoom out" disabled>−</button>
+            <button type="button" id="zoom-reset" aria-label="Reset chart zoom">100%</button>
+            <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
         </div>
         <div class="chart-viewport">
           <div class="root-history" id="root-history" role="group" aria-label="Starting person history" hidden>
