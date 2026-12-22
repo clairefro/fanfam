@@ -243,7 +243,7 @@ if (typeof module !== "undefined" && module.exports) {
 
 if (typeof document !== "undefined") {
   const svgNS = "http://www.w3.org/2000/svg";
-  const elements = Object.fromEntries(["file-input", "drop-zone", "file-name", "file-detail", "error-message", "root-select", "root-history", "root-back", "root-forward", "generation-label", "generation-count", "decrease", "increase", "fan-chart", "chart-container", "chart-count", "zoom-in", "zoom-out", "zoom-reset", "export-button", "person-card", "person-card-name", "person-card-relationship", "person-card-details"].map(id => [id, document.getElementById(id)]));
+  const elements = Object.fromEntries(["file-input", "drop-zone", "file-name", "file-detail", "error-message", "root-select", "root-history", "root-back", "root-forward", "generation-label", "generation-count", "decrease", "increase", "fan-chart", "chart-container", "chart-count", "zoom-in", "zoom-out", "zoom-reset", "settings-panel", "settings-intro", "settings-content", "settings-toggle", "export-button", "person-card", "person-card-name", "person-card-relationship", "person-card-details"].map(id => [id, document.getElementById(id)]));
   let tree = parseGedcom(sampleGedcom());
   let rootHistory = new RootHistory("@I0@");
   let generations = 5;
@@ -501,6 +501,15 @@ if (typeof document !== "undefined") {
   for (const eventName of ["dragleave", "drop"]) elements["drop-zone"].addEventListener(eventName, event => { event.preventDefault(); elements["drop-zone"].classList.remove("dragging"); });
   elements["drop-zone"].addEventListener("drop", event => loadFile(event.dataTransfer.files[0]));
   elements["root-select"].addEventListener("change", event => selectRoot(event.target.value));
+  elements["settings-toggle"].addEventListener("click", () => {
+    const collapsed = !elements["settings-content"].hidden;
+    elements["settings-content"].hidden = collapsed;
+    elements["settings-intro"].hidden = collapsed;
+    elements["settings-toggle"].setAttribute("aria-expanded", String(!collapsed));
+    elements["settings-toggle"].setAttribute("aria-label", collapsed ? "Expand settings" : "Collapse settings");
+    elements["settings-panel"].parentElement.classList.toggle("settings-collapsed", collapsed);
+    hidePersonCard();
+  });
   elements["root-back"].addEventListener("click", () => {
     const focused = document.activeElement === elements["root-back"];
     selectRoot(rootHistory.back(), false);

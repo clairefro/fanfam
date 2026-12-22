@@ -19,9 +19,15 @@
 
   <main class="page">
     <div class="workspace">
-      <aside class="sidebar" aria-label="Chart settings">
-        <div class="sidebar-intro"><h2>Chart settings</h2><p>Choose a file and customize the chart.</p></div>
+      <aside class="sidebar" id="settings-panel" aria-label="Chart settings">
+        <div class="sidebar-top">
+          <div class="sidebar-intro" id="settings-intro"><h2>Chart settings</h2><p>Choose a file and customize the chart.</p></div>
+          <button class="settings-toggle" id="settings-toggle" type="button" aria-label="Collapse settings" aria-controls="settings-content" aria-expanded="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path class="toggle-chevron" d="m16 9-3 3 3 3"/></svg>
+          </button>
+        </div>
 
+        <div id="settings-content">
         <section class="setting-section">
           <div class="setting-title"><span class="step-number">01</span><div><h3>GEDCOM file</h3><p>Choose a family tree file</p></div></div>
           <label class="upload-zone" id="drop-zone" for="file-input">
@@ -46,6 +52,7 @@
         </section>
 
         <div class="privacy-note"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 2.8 7.7 7 10 4.2-2.3 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span><p><strong>Processed locally</strong><br>Your file is processed in your browser and never uploaded.</p></div>
+        </div>
       </aside>
 
       <section class="chart-card" aria-labelledby="chart-title">
