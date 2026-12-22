@@ -257,6 +257,10 @@ if (typeof document !== "undefined") {
   let zoom = 100;
   let activeCell = null;
   let cardHideTimer = null;
+  let hoveredCell = null;
+  let focusedCell = null;
+  let highlightedCell = null;
+  let highlight = null;
   const personCells = new WeakMap();
   let labelLayers = [];
 
@@ -274,6 +278,16 @@ if (typeof document !== "undefined") {
     updateHistoryButtons();
     renderChart();
     if (focusRoot) elements["fan-chart"].lastElementChild.focus();
+  }
+
+  function showNextGeneration(focusControl = false) {
+    if (generations >= MAX_GENERATIONS) return;
+    generations++;
+    renderChart();
+    if (focusControl) {
+      const control = elements["settings-content"].hidden ? elements["chart-container"] : generations < MAX_GENERATIONS ? elements.increase : elements.decrease;
+      control.focus();
+    }
   }
 
   function setZoom(value, anchorX, anchorY) {
@@ -344,6 +358,23 @@ if (typeof document !== "undefined") {
     return target instanceof Element ? target.closest(".person-cell") : null;
   }
 
+  function updateCellHighlight() {
+    const cell = hoveredCell || focusedCell;
+    if (cell === highlightedCell) return;
+    if (highlight) highlight.remove();
+    highlightedCell = cell;
+    highlight = null;
+    if (!cell) return;
+    highlight = cell.firstElementChild.cloneNode(false);
+    highlight.setAttribute("class", "person-highlight");
+    highlight.setAttribute("fill", "none");
+    highlight.setAttribute("stroke", "#486c51");
+    highlight.setAttribute("stroke-width", cell.style.getPropertyValue("--cell-highlight-width") || "4");
+    highlight.setAttribute("pointer-events", "none");
+    highlight.setAttribute("aria-hidden", "true");
+    elements["fan-chart"].append(highlight);
+  }
+
   function showAtCell(cell) {
     const { person, relationship } = personCells.get(cell);
     const rect = cell.getBoundingClientRect();
@@ -389,6 +420,10 @@ if (typeof document !== "undefined") {
   function renderChart() {
     const svg = elements["fan-chart"];
     hidePersonCard();
+    hoveredCell = null;
+    focusedCell = null;
+    highlightedCell = null;
+    highlight = null;
     svg.replaceChildren();
     labelLayers = [];
     svg.setAttribute("aria-label", `Ancestor fan chart for ${displayName(tree.people.get(elements["root-select"].value))}`);
@@ -469,7 +504,28 @@ if (typeof document !== "undefined") {
         }
       });
       svg.append(labels);
-      if (dots.length) svg.append(svgElement("path", { d: dots.join(" "), fill: "#82977e", "aria-hidden": "true", "pointer-events": "none", "data-more-ancestors": "" }));
+      if (dots.length) {
+        const path = svgElement("path", { d: dots.join(" "), fill: generations < MAX_GENERATIONS ? "#82977e" : "#c2c9bf", "aria-hidden": "true" });
+        if (generations < MAX_GENERATIONS) {
+          const clip = svgElement("clipPath", { id: "more-ancestors-clip" });
+          clip.append(svgElement("path", { d: `M 0 0 H 1000 V 620 H 0 Z M ${500 - outer} 515 A ${outer} ${outer} 0 0 1 ${500 + outer} 515 Z`, "clip-rule": "evenodd" }));
+          const defs = svgElement("defs");
+          defs.append(clip);
+          svg.append(defs);
+          const control = svgElement("g", { class: "more-ancestors-control", tabindex: "0", role: "button", "aria-label": "Show one more generation", "data-more-ancestors": "" });
+          path.setAttribute("stroke", "transparent");
+          path.setAttribute("stroke-width", "16");
+          path.setAttribute("vector-effect", "non-scaling-stroke");
+          path.setAttribute("pointer-events", "all");
+          path.setAttribute("clip-path", "url(#more-ancestors-clip)");
+          control.append(path);
+          svg.append(control);
+        } else {
+          path.setAttribute("pointer-events", "none");
+          path.setAttribute("data-more-ancestors", "");
+          svg.append(path);
+        }
+      }
     }
     const root = rows[0][0];
     const rootCell = makePersonCell(root, ancestorRelationship(0, 0), true);
@@ -546,6 +602,8 @@ if (typeof document !== "undefined") {
   chart.addEventListener("pointerover", event => {
     const cell = personCell(event.target);
     if (!cell || personCell(event.relatedTarget) === cell || event.pointerType === "touch") return;
+    hoveredCell = cell;
+    updateCellHighlight();
     const { person, relationship } = personCells.get(cell);
     showPersonCard(person, cell, relationship, event.clientX, event.clientY);
   });
@@ -557,17 +615,35 @@ if (typeof document !== "undefined") {
   });
   chart.addEventListener("pointerout", event => {
     const cell = personCell(event.target);
-    if (cell && personCell(event.relatedTarget) !== cell && document.activeElement !== cell && activeCell === cell) scheduleHidePersonCard();
+    if (!cell || personCell(event.relatedTarget) === cell) return;
+    if (hoveredCell === cell) {
+      hoveredCell = null;
+      updateCellHighlight();
+    }
+    if (document.activeElement !== cell && activeCell === cell) scheduleHidePersonCard();
   });
   chart.addEventListener("focusin", event => {
     const cell = personCell(event.target);
-    if (cell) showAtCell(cell);
+    if (cell) {
+      focusedCell = cell;
+      updateCellHighlight();
+      showAtCell(cell);
+    }
   });
   chart.addEventListener("focusout", event => {
     const cell = personCell(event.target);
+    if (cell && focusedCell === cell) {
+      focusedCell = null;
+      updateCellHighlight();
+    }
     if (cell && activeCell === cell && !elements["person-card"].contains(event.relatedTarget)) hidePersonCard();
   });
   chart.addEventListener("click", event => {
+    if (event.target instanceof Element && event.target.closest(".more-ancestors-control")) {
+      event.stopPropagation();
+      showNextGeneration(event.detail === 0);
+      return;
+    }
     const cell = personCell(event.target);
     if (!cell) return;
     event.stopPropagation();
@@ -576,8 +652,15 @@ if (typeof document !== "undefined") {
     else selectRoot(person.id);
   });
   chart.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.target instanceof Element && event.target.closest(".more-ancestors-control")) {
+      event.preventDefault();
+      event.stopPropagation();
+      showNextGeneration(true);
+      return;
+    }
     const cell = personCell(event.target);
-    if (!cell || (event.key !== "Enter" && event.key !== " ")) return;
+    if (!cell) return;
     event.preventDefault();
     const { person, isRoot } = personCells.get(cell);
     if (isRoot) {
@@ -597,7 +680,7 @@ if (typeof document !== "undefined") {
   window.addEventListener("scroll", event => { if (event.target !== elements["person-card"]) hidePersonCard(); }, true);
   window.addEventListener("resize", () => { updateLabelVisibility(); hidePersonCard(); });
   elements.decrease.addEventListener("click", () => { if (generations > 2) { generations--; renderChart(); } });
-  elements.increase.addEventListener("click", () => { if (generations < MAX_GENERATIONS) { generations++; renderChart(); } });
+  elements.increase.addEventListener("click", () => showNextGeneration());
   elements["zoom-in"].addEventListener("click", () => setZoom(zoom < 400 ? Math.min(400, zoom + 25) : zoom * 2));
   elements["zoom-out"].addEventListener("click", () => setZoom(zoom > 400 ? Math.max(400, zoom / 2) : zoom - 25));
   elements["zoom-reset"].addEventListener("click", () => setZoom(100));
@@ -700,6 +783,19 @@ if (typeof document !== "undefined") {
     clone.setAttribute("width", "1000");
     clone.setAttribute("height", "620");
     clone.querySelectorAll(".ring-labels").forEach(layer => layer.removeAttribute("display"));
+    clone.querySelectorAll(".person-highlight").forEach(outline => outline.remove());
+    clone.querySelectorAll(".more-ancestors-control").forEach(control => {
+      control.removeAttribute("tabindex");
+      control.removeAttribute("role");
+      control.removeAttribute("aria-label");
+      for (const path of control.children) {
+        path.removeAttribute("stroke");
+        path.removeAttribute("stroke-width");
+        path.removeAttribute("vector-effect");
+        path.removeAttribute("clip-path");
+        path.setAttribute("pointer-events", "none");
+      }
+    });
     clone.querySelectorAll(".person-cell").forEach(cell => {
       cell.removeAttribute("tabindex");
       cell.removeAttribute("role");

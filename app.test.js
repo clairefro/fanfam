@@ -80,7 +80,7 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
       this.children = [];
       this.attributes = {};
       this.listeners = {};
-      this.style = { setProperty(name, value) { this[name] = value; } };
+      this.style = { setProperty(name, value) { this[name] = value; }, getPropertyValue(name) { return this[name] || ""; } };
       this.classList = { add() {}, remove() {}, toggle() {} };
       this.clientWidth = 800;
       this.clientHeight = 600;
@@ -97,6 +97,7 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
     removeAttribute(name) { delete this.attributes[name]; }
     set textContent(value) { this._text = String(value); this.children = []; }
     get textContent() { return this._text + this.children.map(child => child.textContent).join(""); }
+    get firstElementChild() { return this.children[0]; }
     get lastElementChild() { return this.children.at(-1); }
     append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
     replaceChildren(...children) { this.children = []; this._text = ""; this.append(...children); }
@@ -111,7 +112,7 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
     }
     closest(selector) {
       for (let node = this; node; node = node.parentElement) {
-        if (selector === ".person-cell" && (node.getAttribute("class") || "").split(" ").includes("person-cell")) return node;
+        if ((node.getAttribute("class") || "").split(" ").includes(selector.slice(1))) return node;
       }
       return null;
     }
@@ -122,16 +123,19 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
         ...child.querySelectorAll(selector)
       ]);
     }
-    cloneNode() {
+    cloneNode(deep = false) {
       const clone = new Element(this.tag);
       clone.attributes = { ...this.attributes };
       clone._text = this._text;
-      clone.append(...this.children.map(child => child.cloneNode(true)));
+      if (deep) clone.append(...this.children.map(child => child.cloneNode(true)));
       return clone;
     }
     click() {}
     focus() { document.activeElement = this; }
-    remove() {}
+    remove() {
+      if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this);
+      this.parentElement = null;
+    }
   }
   const elements = new Map();
   const document = {
@@ -159,6 +163,7 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
   let chart = elements.get("fan-chart");
   assert.ok(chart.children.some(node => node.children.some(child => child.getAttribute("fill") === "#f1f1ec")));
   assert.doesNotMatch(chart.textContent, /Unknown/);
+  assert.equal(chart.querySelectorAll(".more-ancestors-control").length, 0);
 
   const lines = [];
   for (let index = 0; index <= 15; index++) {
@@ -168,15 +173,42 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
   }
   const bytes = new TextEncoder().encode(lines.join("\n"));
   await elements.get("file-input").emit("change", { target: { files: [{ name: "test.ged", arrayBuffer: async () => bytes.buffer }] } });
-  for (let index = 6; index < 15; index++) await elements.get("increase").emit("click");
   chart = elements.get("fan-chart");
+  let marker = chart.querySelectorAll(".more-ancestors-control")[0];
+  assert.equal(marker.getAttribute("role"), "button");
+  assert.equal(marker.getAttribute("tabindex"), "0");
+  assert.equal(marker.getAttribute("aria-label"), "Show one more generation");
+  assert.equal(marker.children[0].getAttribute("clip-path"), "url(#more-ancestors-clip)");
+  await elements.get("export-button").emit("click");
+  const exportedMarker = exported.querySelectorAll(".more-ancestors-control")[0];
+  assert.equal(exportedMarker.getAttribute("role"), null);
+  assert.equal(exportedMarker.getAttribute("tabindex"), null);
+  assert.equal(exportedMarker.children[0].getAttribute("stroke"), null);
+  assert.equal(exportedMarker.children[0].getAttribute("pointer-events"), "none");
+  await chart.emit("click", { target: marker.children[0], detail: 1 });
+  assert.equal(elements.get("generation-count").textContent, "7");
+  assert.equal(elements.get("root-select").value, "@I0@");
+  marker = chart.querySelectorAll(".more-ancestors-control")[0];
+  await chart.emit("keydown", { target: marker, key: " " });
+  assert.equal(elements.get("generation-count").textContent, "8");
+  assert.equal(document.activeElement, elements.get("increase"));
+  for (let index = 8; index < 14; index++) await elements.get("increase").emit("click");
+  marker = chart.querySelectorAll(".more-ancestors-control")[0];
+  await chart.emit("keydown", { target: marker, key: "Enter" });
   assert.equal(elements.get("generation-count").textContent, "15");
   assert.equal(elements.get("increase").disabled, true);
+  assert.equal(document.activeElement, elements.get("decrease"));
   assert.doesNotMatch(chart.textContent, /Unknown/);
   const outerLabels = chart.querySelectorAll(".ring-labels").at(-1);
   assert.equal(outerLabels.getAttribute("display"), "none");
   assert.match(outerLabels.textContent, /Ancestor14/);
-  assert.ok(chart.children.some(node => node.getAttribute("data-more-ancestors") !== null));
+  const mutedMarker = chart.children.find(node => node.getAttribute("data-more-ancestors") !== null);
+  assert.equal(mutedMarker.getAttribute("fill"), "#c2c9bf");
+  assert.equal(mutedMarker.getAttribute("pointer-events"), "none");
+  assert.equal(chart.querySelectorAll(".more-ancestors-control").length, 0);
+  await chart.emit("click", { target: mutedMarker });
+  await chart.emit("keydown", { target: mutedMarker, key: "Enter" });
+  assert.equal(elements.get("generation-count").textContent, "15");
 
   await elements.get("export-button").emit("click");
   assert.equal(exported.querySelectorAll(".ring-labels").at(-1).getAttribute("display"), null);
@@ -189,10 +221,31 @@ test("renders blank unknown cells and exports dense labels even when hidden on s
   await chart.emit("pointerover", { target: ancestor.children[0], pointerType: "mouse", clientX: 100, clientY: 100 });
   assert.equal(elements.get("person-card-name").textContent, "Ancestor14");
   assert.match(elements.get("person-card-relationship").textContent, /^Paternal 12th great-grandfather/);
+  assert.equal(chart.lastElementChild.getAttribute("class"), "person-highlight");
+  assert.equal(chart.lastElementChild.getAttribute("d"), ancestor.firstElementChild.getAttribute("d"));
+  assert.equal(chart.lastElementChild.getAttribute("fill"), "none");
+  assert.equal(chart.lastElementChild.getAttribute("pointer-events"), "none");
+  await elements.get("export-button").emit("click");
+  assert.equal(exported.querySelectorAll(".person-highlight").length, 0);
+  await chart.emit("focusin", { target: ancestor });
+  const rootCell = chart.querySelectorAll(".person-cell").at(-1);
+  await chart.emit("pointerout", { target: ancestor.firstElementChild });
+  await chart.emit("pointerover", { target: rootCell.firstElementChild, pointerType: "mouse", clientX: 100, clientY: 100 });
+  assert.equal(chart.lastElementChild.tag, "circle");
+  await chart.emit("pointerout", { target: rootCell.firstElementChild });
+  assert.equal(chart.lastElementChild.getAttribute("d"), ancestor.firstElementChild.getAttribute("d"));
+  await chart.emit("focusout", { target: ancestor });
+  assert.equal(chart.querySelectorAll(".person-highlight").length, 0);
   await chart.emit("click", { target: ancestor.children[0] });
   assert.equal(elements.get("root-select").value, "@I14@");
+  elements.get("root-back").focus();
   await elements.get("root-back").emit("click");
   assert.equal(elements.get("root-select").value, "@I0@");
+  assert.equal(document.activeElement, elements.get("root-forward"));
+  await elements.get("root-forward").emit("click");
+  assert.equal(elements.get("root-select").value, "@I14@");
+  assert.equal(document.activeElement, elements.get("root-back"));
+  await elements.get("root-back").emit("click");
   const keyboardAncestor = chart.querySelectorAll(".person-cell").find(cell => cell.getAttribute("aria-label")?.startsWith("Make Ancestor14"));
   await chart.emit("keydown", { target: keyboardAncestor, key: "Enter" });
   assert.equal(elements.get("root-select").value, "@I14@");
