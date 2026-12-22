@@ -1,4 +1,5 @@
 # Fam Fan
+<img width="869" height="511" alt="image" src="https://github.com/user-attachments/assets/9f5c6237-7f36-4bc0-b3b5-2b0e9c492b6f" />
 
 A static, private GEDCOM ancestry fan chart. Open `index.html` in a browser, choose or drop a `.ged` or `.gedcom` file, select a starting person and export the chart as SVG. The initial tree is sample data.
 
